@@ -29,6 +29,17 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   })
 }
 
+// The 3D phone draws its screenshot a few frames after React does. Without this wait, exporting every
+// language captured the previous language's screen.
+async function screenReady(canvas: HTMLCanvasElement): Promise<void> {
+  const wanted = canvas.closest('[data-shot]')?.getAttribute('data-shot')
+  const deadline = performance.now() + 10_000
+  while (wanted && canvas.dataset.shown !== wanted) {
+    if (performance.now() > deadline) throw new Error('The 3D phone did not finish loading its screenshot')
+    await new Promise(requestAnimationFrame)
+  }
+}
+
 async function captureElement(el: HTMLElement, format: SlideFormat): Promise<string> {
   const { width, height } = FORMAT_SIZE[format]
 
@@ -39,6 +50,8 @@ async function captureElement(el: HTMLElement, format: SlideFormat): Promise<str
   if (!webglCanvas) {
     return toPng(el, { width, height, pixelRatio: 1 })
   }
+
+  await screenReady(webglCanvas)
 
   // Grab WebGL frame while the buffer is still live (preserveDrawingBuffer: true)
   const webglDataUrl = webglCanvas.toDataURL('image/png')
