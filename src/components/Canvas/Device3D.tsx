@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import type { Device3DSpec } from '../../data/frames'
@@ -8,6 +8,14 @@ function parseColor(css: string): [string, number] {
   const m = css.match(/rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\s*\)/)
   if (!m) return [css, 1]
   return [`rgb(${m[1]},${m[2]},${m[3]})`, m[4] ? parseFloat(m[4]) : 1]
+}
+
+let lastShot = 0
+const shotIds = new Map<string, string>()
+function shotIdOf(dataUrl: string | null): string {
+  if (!dataUrl) return 'none'
+  if (!shotIds.has(dataUrl)) shotIds.set(dataUrl, String(++lastShot))
+  return shotIds.get(dataUrl)!
 }
 
 // ── Size enforcer ─────────────────────────────────────────────────────────────
@@ -67,9 +75,10 @@ interface ModelProps {
   outerCornerR:  number   // outer corner radius in model units (= outerRx / vbW)
   tilt:          number
   screenshotDataUrl: string | null
+  shotId:        string
 }
 
-function PhoneModel({ spec, aspect, bezelN, outerCornerR, tilt, screenshotDataUrl }: ModelProps) {
+function PhoneModel({ spec, aspect, bezelN, outerCornerR, tilt, screenshotDataUrl, shotId }: ModelProps) {
   const W     = 1
   const H     = aspect
   const depth = 0.068
@@ -120,6 +129,15 @@ function PhoneModel({ spec, aspect, bezelN, outerCornerR, tilt, screenshotDataUr
     return tex
   }, [screenshotDataUrl])
 
+  // The texture loads after React has rendered. Mark on the canvas which screenshot is really on
+  // screen, so an export can wait for it (see screenReady in utils/export.ts).
+  const { gl } = useThree()
+  const drawn = useRef<string | null>(null)
+  useFrame(() => {
+    if (drawn.current) gl.domElement.dataset.shown = drawn.current // drawn by the previous frame
+    drawn.current = !texture || texture.image ? shotId : null
+  })
+
   return (
     <group rotation={[THREE.MathUtils.degToRad(-4), THREE.MathUtils.degToRad(tilt), 0]}>
       {/* Body centered in Z: front face at +depth/2, back at -depth/2 */}
@@ -160,6 +178,7 @@ interface Props {
 }
 
 export function Device3D({ spec, slotW, slotH, vbW, tilt, rotate = 0, screenshotDataUrl }: Props) {
+  const shotId       = useMemo(() => shotIdOf(screenshotDataUrl), [screenshotDataUrl])
   const aspect       = slotH / slotW
   const bezelN       = (spec.bezelWidth * (slotW / vbW)) / slotW
   const outerCornerR = spec.outerRx / vbW   // model units — matches android-flat outerRx
@@ -188,6 +207,7 @@ export function Device3D({ spec, slotW, slotH, vbW, tilt, rotate = 0, screenshot
 
   return (
     <Canvas
+      data-shot={shotId}
       style={{ ...canvasStyle, filter: 'drop-shadow(0 24px 48px rgba(0,0,0,0.75))' }}
       camera={{ position: [0, 0, cameraZ], fov: canvasFov, near: 0.01, far: 100 }}
       gl={{ alpha: true, antialias: true, preserveDrawingBuffer: true }}
@@ -213,6 +233,7 @@ export function Device3D({ spec, slotW, slotH, vbW, tilt, rotate = 0, screenshot
           outerCornerR={outerCornerR}
           tilt={tilt}
           screenshotDataUrl={screenshotDataUrl}
+          shotId={shotId}
         />
       </group>
     </Canvas>
